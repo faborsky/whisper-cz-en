@@ -2,8 +2,8 @@
 
 # Whisper Czech Transcription Script (Large V3 + VAD + Chunking)
 # Rozdeluje audio na chunky pro prevenci hallucination loops
-# Vystup: .md (plaintext) + .srt (casove znacky)
-# Pouziti: ./prepsat.sh [--md|--srt] <audio_nebo_video>
+# Vystup: .md (plaintext) + .srt (casove znacky) + volitelne .json (word-level)
+# Pouziti: ./prepsat.sh [--md|--srt|--words] <audio_nebo_video>
 
 set -e
 
@@ -34,17 +34,20 @@ show_help() {
     echo "Volby:"
     echo "  --md     pouze plaintext (.md)"
     echo "  --srt    pouze titulky (.srt)"
-    echo "  (bez volby = obojí .md + .srt)"
+    echo "  --words  word-level .srt (jedno slovo = jeden cue) + .json (HyperFrames)"
+    echo "  (bez volby = .md + .srt)"
     echo ""
     echo "Příklady:"
-    echo "  ./prepsat.sh hlasovka.m4a          # → .md + .srt"
-    echo "  ./prepsat.sh --md hlasovka.m4a     # → jen .md"
-    echo "  ./prepsat.sh --srt hlasovka.m4a    # → jen .srt"
+    echo "  ./prepsat.sh hlasovka.m4a           # → .md + .srt"
+    echo "  ./prepsat.sh --md hlasovka.m4a      # → jen .md"
+    echo "  ./prepsat.sh --srt hlasovka.m4a     # → jen .srt"
+    echo "  ./prepsat.sh --words hlasovka.m4a   # → .srt (per-slovo) + .json (word-level)"
 }
 
 # ── Parsovani argumentu ──
 OUTPUT_MD=true
 OUTPUT_SRT=true
+OUTPUT_WORDS=false
 INPUT_FILE=""
 
 while [ $# -gt 0 ]; do
@@ -52,11 +55,19 @@ while [ $# -gt 0 ]; do
         --md)
             OUTPUT_MD=true
             OUTPUT_SRT=false
+            OUTPUT_WORDS=false
             shift
             ;;
         --srt)
             OUTPUT_MD=false
             OUTPUT_SRT=true
+            OUTPUT_WORDS=false
+            shift
+            ;;
+        --words)
+            OUTPUT_MD=false
+            OUTPUT_SRT=true
+            OUTPUT_WORDS=true
             shift
             ;;
         --help|-h)
@@ -99,7 +110,9 @@ TEMP_WAV="/tmp/${BASENAME}_temp.wav"
 CHUNK_DIR="/tmp/${BASENAME}_chunks"
 
 # Popis vystupu
-if [ "$OUTPUT_MD" = true ] && [ "$OUTPUT_SRT" = true ]; then
+if [ "$OUTPUT_WORDS" = true ]; then
+    OUTPUT_DESC="word-level .srt + .json"
+elif [ "$OUTPUT_MD" = true ] && [ "$OUTPUT_SRT" = true ]; then
     OUTPUT_DESC=".md + .srt"
 elif [ "$OUTPUT_MD" = true ]; then
     OUTPUT_DESC="jen .md"
@@ -160,26 +173,52 @@ for i in $(seq 0 $((NUM_CHUNKS - 1))); do
 
     print_status "  [$CHUNK_NUM/$NUM_CHUNKS] Přepis (offset ${OFFSET_SECONDS}s)..." >&2
 
-    "$WHISPER_BIN" \
-        -m "$MODEL" \
-        -f "$CHUNK_FILE" \
-        -l cs \
-        -otxt \
-        -osrt \
-        -of "$CHUNK_OUT" \
-        --vad \
-        --vad-model "$VAD_MODEL" \
-        --vad-threshold 0.5 \
-        --vad-min-silence-duration-ms 500 \
-        --vad-speech-pad-ms 200 \
-        -et 2.0 \
-        -ml 80 \
-        -mc 0 \
-        --suppress-nst \
-        -np >/dev/null 2>&1 || {
-            print_warning "  Chunk $CHUNK_NUM selhal, přeskakuji..." >&2
-            continue
-        }
+    if [ "$OUTPUT_WORDS" = true ]; then
+        # Word-level režim: per-slovo segmenty + full JSON s word timestamps
+        "$WHISPER_BIN" \
+            -m "$MODEL" \
+            -f "$CHUNK_FILE" \
+            -l cs \
+            -otxt \
+            -osrt \
+            -ojf \
+            -of "$CHUNK_OUT" \
+            --vad \
+            --vad-model "$VAD_MODEL" \
+            --vad-threshold 0.5 \
+            --vad-min-silence-duration-ms 500 \
+            --vad-speech-pad-ms 200 \
+            -et 2.0 \
+            -ml 1 \
+            -sow \
+            -mc 0 \
+            --suppress-nst \
+            -np >/dev/null 2>&1 || {
+                print_warning "  Chunk $CHUNK_NUM selhal, přeskakuji..." >&2
+                continue
+            }
+    else
+        "$WHISPER_BIN" \
+            -m "$MODEL" \
+            -f "$CHUNK_FILE" \
+            -l cs \
+            -otxt \
+            -osrt \
+            -of "$CHUNK_OUT" \
+            --vad \
+            --vad-model "$VAD_MODEL" \
+            --vad-threshold 0.5 \
+            --vad-min-silence-duration-ms 500 \
+            --vad-speech-pad-ms 200 \
+            -et 2.0 \
+            -ml 80 \
+            -mc 0 \
+            --suppress-nst \
+            -np >/dev/null 2>&1 || {
+                print_warning "  Chunk $CHUNK_NUM selhal, přeskakuji..." >&2
+                continue
+            }
+    fi
 
     # Pripojit plaintext do .md
     if [ "$OUTPUT_MD" = true ] && [ -f "${CHUNK_OUT}.txt" ]; then
@@ -222,6 +261,43 @@ else
     rm -f "/tmp/${BASENAME}_srt_tmp.txt"
 fi
 
+# ── Slouceni word-level JSON (pokud --words) ──
+if [ "$OUTPUT_WORDS" = true ]; then
+    print_status "Slučuji word-level JSON (HyperFrames formát)..."
+    # Output: flat array [{text, start, end}, ...] kompatibilni s hyperframes transcribe
+    node --input-type=module -e "
+import { readFileSync, writeFileSync, existsSync } from 'fs';
+const chunkDir = '$CHUNK_DIR';
+const numChunks = $NUM_CHUNKS;
+const chunkSeconds = $CHUNK_SECONDS;
+const META = /^\\[_[A-Z]+_\\]\$/;
+const SKIP = /^[\\[\\](){}♪�\\u266a\\u266b\\u266c\\u266d\\u266e\\u266f<>]+\$/;
+const out = [];
+for (let i = 0; i < numChunks; i++) {
+  const path = \`\${chunkDir}/chunk_\${String(i).padStart(3,'0')}.json\`;
+  if (!existsSync(path)) continue;
+  const offset = i * chunkSeconds;
+  const data = JSON.parse(readFileSync(path, 'utf8'));
+  const segments = data.transcription || [];
+  for (const seg of segments) {
+    const text = (seg.text || '').trim();
+    if (!text) continue;
+    if (META.test(text) || SKIP.test(text)) continue;
+    const fromMs = seg.offsets?.from;
+    const toMs = seg.offsets?.to;
+    if (fromMs == null || toMs == null) continue;
+    out.push({
+      text,
+      start: +(fromMs / 1000 + offset).toFixed(3),
+      end: +(toMs / 1000 + offset).toFixed(3)
+    });
+  }
+}
+writeFileSync('${BASENAME}.json', JSON.stringify(out, null, 2));
+console.log(\`Zapsano \${out.length} slov do ${BASENAME}.json\`);
+" || print_warning "Slučování JSON selhalo (zkontroluj node)"
+fi
+
 # ── Vycisteni ──
 rm -f "$TEMP_WAV"
 rm -rf "$CHUNK_DIR"
@@ -237,5 +313,8 @@ if [ "$OUTPUT_MD" = true ]; then
 fi
 if [ "$OUTPUT_SRT" = true ]; then
     echo "  Titulky:   ${BASENAME}.srt"
+fi
+if [ "$OUTPUT_WORDS" = true ]; then
+    echo "  Word JSON: ${BASENAME}.json (HyperFrames formát)"
 fi
 echo ""

@@ -2,8 +2,8 @@
 
 # Whisper English Transcription Script (Large V3 + VAD + Chunking)
 # Splits long audio into chunks to prevent hallucination loops
-# Output: .txt (plaintext) + .srt (subtitles)
-# Usage: ./transcribe.sh [--txt|--srt] <audio_or_video_file>
+# Output: .txt (plaintext) + .srt (subtitles) + optional .json (word-level)
+# Usage: ./transcribe.sh [--txt|--srt|--words] <audio_or_video_file>
 
 set -e
 
@@ -34,17 +34,20 @@ show_help() {
     echo "Options:"
     echo "  --txt    plaintext only (.txt)"
     echo "  --srt    subtitles only (.srt)"
+    echo "  --words  word-level .srt (one word per cue) + .json (HyperFrames)"
     echo "  (no option = both .txt + .srt)"
     echo ""
     echo "Examples:"
-    echo "  ./transcribe.sh lesson.mov            # → .txt + .srt"
-    echo "  ./transcribe.sh --txt lesson.mov      # → only .txt"
-    echo "  ./transcribe.sh --srt lesson.mov      # → only .srt"
+    echo "  ./transcribe.sh lesson.mov             # → .txt + .srt"
+    echo "  ./transcribe.sh --txt lesson.mov       # → only .txt"
+    echo "  ./transcribe.sh --srt lesson.mov       # → only .srt"
+    echo "  ./transcribe.sh --words lesson.mov     # → word-level .srt + .json"
 }
 
 # ── Parse arguments ──
 OUTPUT_TXT=true
 OUTPUT_SRT=true
+OUTPUT_WORDS=false
 INPUT_FILE=""
 
 while [ $# -gt 0 ]; do
@@ -52,11 +55,19 @@ while [ $# -gt 0 ]; do
         --txt)
             OUTPUT_TXT=true
             OUTPUT_SRT=false
+            OUTPUT_WORDS=false
             shift
             ;;
         --srt)
             OUTPUT_TXT=false
             OUTPUT_SRT=true
+            OUTPUT_WORDS=false
+            shift
+            ;;
+        --words)
+            OUTPUT_TXT=false
+            OUTPUT_SRT=true
+            OUTPUT_WORDS=true
             shift
             ;;
         --help|-h)
@@ -99,7 +110,9 @@ TEMP_WAV="/tmp/${BASENAME}_temp.wav"
 CHUNK_DIR="/tmp/${BASENAME}_chunks"
 
 # Output description
-if [ "$OUTPUT_TXT" = true ] && [ "$OUTPUT_SRT" = true ]; then
+if [ "$OUTPUT_WORDS" = true ]; then
+    OUTPUT_DESC="word-level .srt + .json"
+elif [ "$OUTPUT_TXT" = true ] && [ "$OUTPUT_SRT" = true ]; then
     OUTPUT_DESC=".txt + .srt"
 elif [ "$OUTPUT_TXT" = true ]; then
     OUTPUT_DESC="only .txt"
@@ -160,26 +173,51 @@ for i in $(seq 0 $((NUM_CHUNKS - 1))); do
 
     print_status "  [$CHUNK_NUM/$NUM_CHUNKS] Transcribing (offset ${OFFSET_SECONDS}s)..." >&2
 
-    "$WHISPER_BIN" \
-        -m "$MODEL" \
-        -f "$CHUNK_FILE" \
-        -l en \
-        -otxt \
-        -osrt \
-        -of "$CHUNK_OUT" \
-        --vad \
-        --vad-model "$VAD_MODEL" \
-        --vad-threshold 0.5 \
-        --vad-min-silence-duration-ms 500 \
-        --vad-speech-pad-ms 200 \
-        -et 2.0 \
-        -ml 80 \
-        -mc 0 \
-        --suppress-nst \
-        -np >/dev/null 2>&1 || {
-            print_warning "  Chunk $CHUNK_NUM failed, skipping..." >&2
-            continue
-        }
+    if [ "$OUTPUT_WORDS" = true ]; then
+        "$WHISPER_BIN" \
+            -m "$MODEL" \
+            -f "$CHUNK_FILE" \
+            -l en \
+            -otxt \
+            -osrt \
+            -ojf \
+            -of "$CHUNK_OUT" \
+            --vad \
+            --vad-model "$VAD_MODEL" \
+            --vad-threshold 0.5 \
+            --vad-min-silence-duration-ms 500 \
+            --vad-speech-pad-ms 200 \
+            -et 2.0 \
+            -ml 1 \
+            -sow \
+            -mc 0 \
+            --suppress-nst \
+            -np >/dev/null 2>&1 || {
+                print_warning "  Chunk $CHUNK_NUM failed, skipping..." >&2
+                continue
+            }
+    else
+        "$WHISPER_BIN" \
+            -m "$MODEL" \
+            -f "$CHUNK_FILE" \
+            -l en \
+            -otxt \
+            -osrt \
+            -of "$CHUNK_OUT" \
+            --vad \
+            --vad-model "$VAD_MODEL" \
+            --vad-threshold 0.5 \
+            --vad-min-silence-duration-ms 500 \
+            --vad-speech-pad-ms 200 \
+            -et 2.0 \
+            -ml 80 \
+            -mc 0 \
+            --suppress-nst \
+            -np >/dev/null 2>&1 || {
+                print_warning "  Chunk $CHUNK_NUM failed, skipping..." >&2
+                continue
+            }
+    fi
 
     # Append plaintext
     if [ "$OUTPUT_TXT" = true ] && [ -f "${CHUNK_OUT}.txt" ]; then
@@ -222,6 +260,42 @@ else
     rm -f "/tmp/${BASENAME}_srt_tmp.txt"
 fi
 
+# ── Merge word-level JSON (if --words) ──
+if [ "$OUTPUT_WORDS" = true ]; then
+    print_status "Merging word-level JSON (HyperFrames format)..."
+    node --input-type=module -e "
+import { readFileSync, writeFileSync, existsSync } from 'fs';
+const chunkDir = '$CHUNK_DIR';
+const numChunks = $NUM_CHUNKS;
+const chunkSeconds = $CHUNK_SECONDS;
+const META = /^\\[_[A-Z]+_\\]\$/;
+const SKIP = /^[\\[\\](){}♪�\\u266a\\u266b\\u266c\\u266d\\u266e\\u266f<>]+\$/;
+const out = [];
+for (let i = 0; i < numChunks; i++) {
+  const path = \`\${chunkDir}/chunk_\${String(i).padStart(3,'0')}.json\`;
+  if (!existsSync(path)) continue;
+  const offset = i * chunkSeconds;
+  const data = JSON.parse(readFileSync(path, 'utf8'));
+  const segments = data.transcription || [];
+  for (const seg of segments) {
+    const text = (seg.text || '').trim();
+    if (!text) continue;
+    if (META.test(text) || SKIP.test(text)) continue;
+    const fromMs = seg.offsets?.from;
+    const toMs = seg.offsets?.to;
+    if (fromMs == null || toMs == null) continue;
+    out.push({
+      text,
+      start: +(fromMs / 1000 + offset).toFixed(3),
+      end: +(toMs / 1000 + offset).toFixed(3)
+    });
+  }
+}
+writeFileSync('${BASENAME}.json', JSON.stringify(out, null, 2));
+console.log(\`Wrote \${out.length} words to ${BASENAME}.json\`);
+" || print_warning "JSON merge failed (check node)"
+fi
+
 # ── Cleanup ──
 rm -f "$TEMP_WAV"
 rm -rf "$CHUNK_DIR"
@@ -237,5 +311,8 @@ if [ "$OUTPUT_TXT" = true ]; then
 fi
 if [ "$OUTPUT_SRT" = true ]; then
     echo "  Subtitles: ${BASENAME}.srt"
+fi
+if [ "$OUTPUT_WORDS" = true ]; then
+    echo "  Word JSON: ${BASENAME}.json (HyperFrames format)"
 fi
 echo ""
