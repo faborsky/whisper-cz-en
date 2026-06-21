@@ -273,6 +273,7 @@ const chunkSeconds = $CHUNK_SECONDS;
 const META = /^\\[_[A-Z]+_\\]\$/;
 const SKIP = /^[\\[\\](){}♪�\\u266a\\u266b\\u266c\\u266d\\u266e\\u266f<>]+\$/;
 const out = [];
+let stripped = 0;
 for (let i = 0; i < numChunks; i++) {
   const path = \`\${chunkDir}/chunk_\${String(i).padStart(3,'0')}.json\`;
   if (!existsSync(path)) continue;
@@ -280,9 +281,12 @@ for (let i = 0; i < numChunks; i++) {
   const data = JSON.parse(readFileSync(path, 'utf8'));
   const segments = data.transcription || [];
   for (const seg of segments) {
-    const text = (seg.text || '').trim();
+    let text = (seg.text || '').trim();
     if (!text) continue;
     if (META.test(text) || SKIP.test(text)) continue;
+    // whisper.cpp obcas rozsekne vicebajtovy CZ znak (napr. r/s/z s hackem) na hranici
+    // tokenu -> Node ho pri utf8 cteni nahradi U+FFFD. Odstranime, at se � nedostane do HyperFrames.
+    if (text.includes('\\uFFFD')) { text = text.replace(/\\uFFFD/g, '').trim(); stripped++; if (!text) continue; }
     const fromMs = seg.offsets?.from;
     const toMs = seg.offsets?.to;
     if (fromMs == null || toMs == null) continue;
@@ -293,8 +297,15 @@ for (let i = 0; i < numChunks; i++) {
     });
   }
 }
+// Monotonni clamp: VAD remapuje casy po segmentech, na svech vznikaji drobne prekryvy
+// (start dalsiho slova < end predchoziho). Pro HyperFrames cue musi byt neklesajici.
+let fixed = 0;
+for (let i = 0; i < out.length; i++) {
+  if (i > 0 && out[i].start < out[i - 1].end) { out[i].start = out[i - 1].end; fixed++; }
+  if (out[i].end < out[i].start) out[i].end = out[i].start;
+}
 writeFileSync('${BASENAME}.json', JSON.stringify(out, null, 2));
-console.log(\`Zapsano \${out.length} slov do ${BASENAME}.json\`);
+console.log(\`Zapsano \${out.length} slov do ${BASENAME}.json\` + (fixed ? \` (\${fixed} prekryvu zarovnano)\` : '') + (stripped ? \` (\${stripped} slov ocisteno od �)\` : ''));
 " || print_warning "Slučování JSON selhalo (zkontroluj node)"
 fi
 
