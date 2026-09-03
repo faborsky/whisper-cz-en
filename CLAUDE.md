@@ -12,7 +12,7 @@ whisper-cz-en/
 ├── CLAUDE.md              # This file — project context for AI agents
 ├── LICENSE                # MIT license
 ├── .gitignore             # Ignores media, venv, outputs, .claude/
-└── whisper.cpp/           # Git submodule — whisper.cpp v1.8.3
+└── whisper.cpp/           # Git submodule — whisper.cpp v1.9.3
     ├── build/bin/whisper-cli
     └── models/
         ├── ggml-large-v3.bin          # 3.1 GB — primary transcription model
