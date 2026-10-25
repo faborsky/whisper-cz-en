@@ -98,3 +98,7 @@ After updating, run `whisper-cli --help` to check for flag changes and update sc
 - Media files in the project root are user data, not project assets (ignored by `.gitignore`)
 - `.md`, `.txt`, and `.srt` files in the root (other than README/CLAUDE) are transcription outputs
 - When modifying whisper-cli flags, verify against `whisper-cli --help` — the flag set varies by whisper.cpp version
+
+## README languages
+
+`README.md` = English, full, source of truth. `README.cs.md` = full Czech. `i18n/README.<lang>.md` = short versions (es, pt-BR, de, fr, zh-CN, ja, sv, nb, da). A README change updates both full versions in the same commit; `i18n/` only when the quick start, main features or name change. Author links: faborsky.com in EN/i18n, faborsky.cz + aifirst.cz in Czech.
