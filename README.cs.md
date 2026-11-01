@@ -134,7 +134,7 @@ Whisper má známý zlozvyk: v tichu nebo u nezřetelného zvuku začne dokola o
 |-----------|-------------|
 | **Pětiminutové úseky** | Model začíná u každého úseku nanovo, opakovací smyčka se nepřenese dál |
 | **Silero VAD** | Detekce řeči přeskočí tichá místa úplně, takže halucinace nemá kde začít |
-| **Doladěný dekodér** | `-mc 0` (nulový přenos kontextu), `-et 2.0` (nízký práh entropie), `-ml 80` (maximální délka segmentu), `--suppress-nst` (potlačení tokenů mimo řeč) |
+| **Doladěný dekodér** | `-mc 0` (nulový přenos kontextu), `-et 2.0` (nízký práh entropie), `-ml 80` (maximální délka segmentu) s `-sow` (dělení jen mezi slovy), `--suppress-nst` (potlačení tokenů mimo řeč) |
 
 Díky tomu zůstane přepis čistý i u dlouhých nahrávek s kolísavou kvalitou zvuku.
 
@@ -151,6 +151,26 @@ Ukázka volání ze skillu v Claude Code:
 ```
 
 Skripty hlásí průběh přes stderr a stav vracejí návratovým kódem, takže se dají řídit programově.
+
+## Aktualizace
+
+Po `git pull` aktualizuj a znovu zkompiluj přibalený whisper.cpp, jinak dál poběží stará binárka:
+
+```bash
+git submodule update --init
+cmake -B whisper.cpp/build -S whisper.cpp -DGGML_METAL=ON
+cmake --build whisper.cpp/build -j --config Release
+```
+
+Změny mezi verzemi najdeš v [CHANGELOG.md](CHANGELOG.md).
+
+## Testy
+
+```bash
+./tests/run_tests.sh
+```
+
+Lokálně vygeneruje českou a anglickou řeč přes macOS `say`, spustí oba skripty a zkontroluje výstupy (asi 2 minuty, nic neopouští tvůj počítač).
 
 ## Když něco nefunguje
 

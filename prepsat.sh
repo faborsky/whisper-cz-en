@@ -212,6 +212,7 @@ for i in $(seq 0 $((NUM_CHUNKS - 1))); do
             --vad-speech-pad-ms 200 \
             -et 2.0 \
             -ml 80 \
+            -sow \
             -mc 0 \
             --suppress-nst \
             -np >/dev/null 2>&1 || {

@@ -12,7 +12,7 @@ whisper-cz-en/
 ├── CLAUDE.md              # This file — project context for AI agents
 ├── LICENSE                # MIT license
 ├── .gitignore             # Ignores media, venv, outputs, .claude/
-└── whisper.cpp/           # Git submodule — whisper.cpp v1.8.3
+└── whisper.cpp/           # Git submodule — whisper.cpp v1.9.5
     ├── build/bin/whisper-cli
     └── models/
         ├── ggml-large-v3.bin          # 3.1 GB — primary transcription model
@@ -55,6 +55,7 @@ Whisper hallucinates repetitive text during silence or unclear audio. Three coun
    - `-mc 0` — zero max context (no previous text carried over between segments)
    - `-et 2.0` — lower entropy threshold (faster fallback on confusion)
    - `-ml 80` — max segment length 80 chars
+   - `-sow` — split only on word boundaries. Without it `-ml` cuts words in half across cues ("v pra" | "xi"); `tests/run_tests.sh` guards this
    - `--suppress-nst` — suppress non-speech tokens
 
 ## Key Implementation Details
@@ -90,6 +91,11 @@ git commit -m "Update whisper.cpp to vX.X.X"
 ```
 
 After updating, run `whisper-cli --help` to check for flag changes and update scripts if needed.
+
+## Tests & releases
+
+- `./tests/run_tests.sh` — end-to-end (macOS `say` → real scripts → checks flags vs `whisper-cli --help`, no mid-word cue splits, chunk offsets, `--words` JSON, `--txt`). ~2 min. Run after any flag or whisper.cpp change.
+- Releases: semver tags `vX.Y.Z` + GitHub release (Czech notes) + entry in `CHANGELOG.md`. No version string in the scripts.
 
 ## Development Notes
 

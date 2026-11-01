@@ -134,7 +134,7 @@ Whisper has a known bad habit: during silence or unclear audio it starts repeati
 |-----------|-------------|
 | **Five-minute chunks** | The model starts fresh with each chunk, so a repetition loop doesn't carry over |
 | **Silero VAD** | Voice activity detection skips silent parts entirely, so a hallucination has nowhere to start |
-| **Tuned decoder** | `-mc 0` (no context carried over), `-et 2.0` (low entropy threshold), `-ml 80` (maximum segment length), `--suppress-nst` (suppress non-speech tokens) |
+| **Tuned decoder** | `-mc 0` (no context carried over), `-et 2.0` (low entropy threshold), `-ml 80` (maximum segment length) with `-sow` (split only between words), `--suppress-nst` (suppress non-speech tokens) |
 
 This keeps the transcript clean even for long recordings with uneven audio quality.
 
@@ -151,6 +151,26 @@ Example calls from a Claude Code skill:
 ```
 
 The scripts report progress on stderr and return status through the exit code, so they can be driven programmatically.
+
+## Updating
+
+After `git pull`, update and rebuild the bundled whisper.cpp, otherwise the old binary keeps running:
+
+```bash
+git submodule update --init
+cmake -B whisper.cpp/build -S whisper.cpp -DGGML_METAL=ON
+cmake --build whisper.cpp/build -j --config Release
+```
+
+Changes between versions are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Tests
+
+```bash
+./tests/run_tests.sh
+```
+
+Generates Czech and English speech locally with macOS `say`, runs both scripts and checks the outputs (about 2 minutes, nothing leaves your machine).
 
 ## Troubleshooting
 
