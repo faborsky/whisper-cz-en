@@ -206,6 +206,6 @@ MIT, see [LICENSE](LICENSE).
 
 ## Author
 
-[Jindřich Fáborský](https://www.faborsky.com), marketer and educator from Prague. I teach marketers to build their own tools with AI.
+[Jindřich Fáborský](https://www.faborsky.com), marketer and educator from Brno, Czech Republic. I teach marketers to build their own tools with AI.
 
 I built `whisper-cz-en` for my own use and as teaching material: students of [Vibe Coding for Marketers](https://vibecodingformarketers.com) meet it in the lesson on podcast automation and can use it as is or as the base for their own transcription tool.
